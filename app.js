@@ -17,11 +17,13 @@
     pagination: $("#pagination"),
     activeFilters: $("#active-filters"),
     facetCategories: $("#facet-categories"),
-    facetAuthors: $("#facet-authors"),
     clearFilters: $("#clear-filters"),
     footerHint: $("#footer-hint"),
     modal: $("#modal"),
     modalContent: $("#modal-content"),
+    refreshBtn: $("#refresh-data"),
+    filtersPanel: $("#filters-panel"),
+    filtersSummaryHint: $("#filters-summary-hint"),
   };
 
   const state = {
@@ -30,7 +32,7 @@
     author: "",
     sort: "relevance",
     page: 1,
-    limit: 24,
+    limit: 10,
   };
 
   const SORTS = new Set(["relevance", "title", "author", "pages"]);
@@ -40,6 +42,7 @@
   // No GitHub Pages a página define window.BIBLIOTECA_STATIC = true e os
   // dados vêm de data/books.json. No servidor local usamos /api/...
   const STATIC_MODE = window.BIBLIOTECA_STATIC === true;
+  const REMOTE_SOURCE = "https://drivedepobre.com";
   let statsData = null;
   let controller = null;
   let requestId = 0;
@@ -49,6 +52,7 @@
   let staticById = new Map();
   let staticMeta = null;
   let staticLoadPromise = null;
+  let dataSource = "local"; // "local" | "remote"
 
   // ---------------------------------------------------------------------
   // utilitários
@@ -83,10 +87,13 @@
     );
   };
 
-  async function fetchJSON(url, signal) {
+  async function fetchJSON(url, options = {}) {
+    const opts = typeof options === "object" && options !== null ? options : {};
+    const signal = opts.signal || (options instanceof AbortSignal ? options : undefined);
     const response = await fetch(url, {
       signal,
-      headers: { Accept: "application/json" },
+      cache: opts.cache || "default",
+      headers: Object.assign({ Accept: "application/json" }, opts.headers || {}),
     });
     let payload = null;
     try {
@@ -243,6 +250,12 @@
         );
       }
       if (hasQuery && b.score !== a.score) return b.score - a.score;
+      // Sem busca: ordem aleatória (muda a cada carregamento da página).
+      if (!hasQuery) {
+        const ra = typeof left._rand === "number" ? left._rand : 0;
+        const rb = typeof right._rand === "number" ? right._rand : 0;
+        if (ra !== rb) return ra - rb;
+      }
       return collator.compare(left.title, right.title);
     });
   }
@@ -329,54 +342,121 @@
     if (els.resultSummary) els.resultSummary.textContent = message;
   }
 
-  async function loadStaticData() {
-    if (staticBooks) return;
+  function bookFromRow(fields, row) {
+    const book = {};
+    for (let column = 0; column < fields.length; column += 1) {
+      book[fields[column]] = row[column];
+    }
+    book.id = String(book.id || "");
+    book.title = String(book.title || "");
+    book.author = String(book.author || "");
+    book.pages = book.pages || "";
+    book.pages_num = Number(book.pages_num) || 0;
+    book.categories = Array.isArray(book.categories) ? book.categories : [];
+    book.category_slug = String(book.category_slug || "");
+    book.synopsis = String(book.synopsis || "");
+    book.cover = book.cover || "";
+    book.url = book.url || (book.id ? BASE_URL + "/livros/" + book.id : "");
+    book.extra = book.extra && typeof book.extra === "object" ? book.extra : {};
+    book._nTitle = normalizeText(book.title);
+    book._nAuthor = normalizeText(book.author);
+    book._nCategory = normalizeText(
+      (book.categories || []).join(" ") + " " + (book.category_slug || "")
+    );
+    book._nSynopsis = normalizeText(book.synopsis || "");
+    // Usado para ordem aleatória na tela inicial (antes de pesquisar).
+    book._rand = Math.random();
+    return book;
+  }
+
+  function buildStaticIndex(payload, meta, source) {
+    const fields = (payload && payload.fields) || [];
+    const rows = (payload && payload.books) || [];
+    const books = new Array(rows.length);
+
+    for (let index = 0; index < rows.length; index += 1) {
+      books[index] = bookFromRow(fields, rows[index]);
+    }
+
+    staticBooks = books;
+    staticById = new Map(books.map((book) => [book.id, book]));
+    staticMeta = Object.assign({}, meta || {}, {
+      ready: true,
+      total_books: books.length,
+      total_authors: (meta && meta.total_authors) || countDistinct(books, (b) => b.author),
+      total_categories: (meta && meta.total_categories) || countDistinctMany(books, (b) => b.categories || []),
+      with_synopsis: (meta && meta.with_synopsis) || books.filter((b) => b.synopsis).length,
+      lite: payload && payload.lite === true,
+      generated_at: (payload && payload.generated_at) || (meta && meta.generated_at) || "",
+      built_at: (meta && meta.built_at) || (payload && payload.generated_at) || "",
+      source: (meta && meta.source) || (payload && payload.source) || BASE_URL,
+    });
+    dataSource = source || "local";
+  }
+
+  function countDistinct(items, pick) {
+    const seen = new Set();
+    for (const item of items) {
+      const value = (pick(item) || "").trim();
+      if (value) seen.add(value);
+    }
+    return seen.size;
+  }
+
+  function countDistinctMany(items, pick) {
+    const seen = new Set();
+    for (const item of items) {
+      for (const value of pick(item) || []) {
+        const v = String(value || "").trim();
+        if (v) seen.add(v);
+      }
+    }
+    return seen.size;
+  }
+
+  async function loadStaticData(options = {}) {
+    const force = options.force === true;
+    if (staticBooks && !force) return;
     if (staticLoadPromise) return staticLoadPromise;
 
     staticLoadPromise = (async () => {
       setStaticStatus("Baixando informações do acervo…");
-      staticMeta = await fetchJSON("data/meta.json");
+      const meta = await fetchJSON("data/meta.json", { cache: force ? "no-store" : "default" });
       setStaticStatus("Baixando o acervo (a primeira visita pode demorar)…");
-      const payload = await fetchJSON("data/books.json");
-      const fields = payload.fields || [];
-      const rows = payload.books || [];
+      const payload = await fetchJSON("data/books.json", { cache: force ? "no-store" : "default" });
+      const fields = (payload && payload.fields) || [];
+      const rows = (payload && payload.books) || [];
       const books = new Array(rows.length);
 
+      // build incrementally so we can show progress on large payloads
       for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index];
-        const book = {};
-        for (let column = 0; column < fields.length; column += 1) {
-          book[fields[column]] = row[column];
-        }
-        book.categories = book.categories || [];
-        book.extra = book.extra || {};
-        book.pages_num = Number(book.pages_num) || 0;
-        book._nTitle = normalizeText(book.title);
-        book._nAuthor = normalizeText(book.author);
-        book._nCategory = normalizeText(
-          (book.categories || []).join(" ") + " " + (book.category_slug || "")
-        );
-        book._nSynopsis = normalizeText(book.synopsis || "");
-        books[index] = book;
-
+        books[index] = bookFromRow(fields, rows[index]);
         if (index > 0 && index % 2000 === 0) {
-          setStaticStatus(
-            `Preparando a busca… ${fmt(index)} de ${fmt(rows.length)}`
-          );
+          setStaticStatus(`Preparando a busca… ${fmt(index)} de ${fmt(rows.length)}`);
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
       }
 
       staticBooks = books;
       staticById = new Map(books.map((book) => [book.id, book]));
-      staticMeta = Object.assign({}, staticMeta, {
+      staticMeta = Object.assign({}, meta || {}, {
         ready: true,
         total_books: books.length,
-        lite: payload.lite === true,
+        total_authors: (meta && meta.total_authors) || countDistinct(books, (b) => b.author),
+        total_categories: (meta && meta.total_categories) || countDistinctMany(books, (b) => b.categories || []),
+        with_synopsis: (meta && meta.with_synopsis) || books.filter((b) => b.synopsis).length,
+        lite: payload && payload.lite === true,
+        generated_at: (payload && payload.generated_at) || (meta && meta.generated_at) || "",
+        built_at: (meta && meta.built_at) || (payload && payload.generated_at) || "",
+        source: (meta && meta.source) || (payload && payload.source) || BASE_URL,
       });
+      dataSource = "local";
     })().catch((error) => {
       staticLoadPromise = null;
       throw error;
+    }).finally(() => {
+      // allow later refreshes
+      if (staticBooks) staticLoadPromise = null;
     });
 
     return staticLoadPromise;
@@ -416,16 +496,16 @@
   // estatísticas
   // ---------------------------------------------------------------------
 
+  function formatWhen(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  }
+
   async function loadStats() {
     if (STATIC_MODE) {
-      if (!staticMeta) {
-        try {
-          staticMeta = await fetchJSON("data/meta.json");
-        } catch {
-          return;
-        }
-      }
-      statsData = staticMeta;
+      statsData = staticMeta || null;
     } else {
       try {
         statsData = await fetchJSON("/api/stats");
@@ -436,27 +516,25 @@
     if (!statsData || !statsData.ready) {
       els.topStats.textContent = "Índice ainda não gerado";
       els.heroHint.textContent =
-        "Rode “python crawler.py” para criar o índice de livros.";
+        "Rode \u201cpython crawler.py\u201d para criar o índice de livros.";
       return;
     }
     els.topStats.innerHTML =
       `<strong>${fmt(statsData.total_books)}</strong> livros · ` +
       `<strong>${fmt(statsData.total_categories)}</strong> categorias`;
 
-    const when = statsData.built_at
-      ? new Date(statsData.built_at).toLocaleString("pt-BR", {
-          dateStyle: "short",
-          timeStyle: "short",
-        })
-      : "";
+    const when = formatWhen(statsData.built_at || statsData.generated_at);
+    const sourceLabel = dataSource === "remote" ? " · fonte: drivedepobre.com" : "";
     els.heroHint.textContent =
       `${fmt(statsData.total_authors)} autores indexados` +
-      (when ? ` · índice atualizado em ${when}` : "");
+      (when ? ` · índice atualizado em ${when}` : "") +
+      sourceLabel;
 
     if (els.footerHint) {
       els.footerHint.textContent =
         `${fmt(statsData.total_books)} livros e ` +
-        `${fmt(statsData.with_synopsis)} sinopses no índice.`;
+        `${fmt(statsData.with_synopsis)} sinopses no índice.` +
+        (sourceLabel ? " (dados atualizados online)" : "");
     }
   }
 
@@ -642,7 +720,6 @@
 
   function renderFacets(facets) {
     renderFacetList(els.facetCategories, facets.categories || [], "category");
-    renderFacetList(els.facetAuthors, facets.authors || [], "author");
   }
 
   function renderFacetList(container, items, type) {
@@ -679,7 +756,11 @@
       chips.push(chipHTML("Autor", state.author, "author"));
     }
     els.activeFilters.innerHTML = chips.join("");
-    els.clearFilters.hidden = !state.category && !state.author;
+    const activeCount = chips.length;
+    els.clearFilters.hidden = activeCount === 0;
+    if (els.filtersSummaryHint) {
+      els.filtersSummaryHint.textContent = activeCount ? `${activeCount} ativo(s)` : "";
+    }
   }
 
   function chipHTML(label, value, type) {
@@ -988,12 +1069,206 @@
   });
 
   // ---------------------------------------------------------------------
+  // atualização de dados
+  // ---------------------------------------------------------------------
+
+  function setRefreshLoading(loading) {
+    if (!els.refreshBtn) return;
+    els.refreshBtn.disabled = loading;
+    els.refreshBtn.classList.toggle("is-loading", loading);
+    const label = $(".btn-refresh-label", els.refreshBtn);
+    if (label) label.textContent = loading ? "Atualizando…" : "Atualizar";
+  }
+
+  async function fetchRemotePayload() {
+    // Tenta endpoints públicos conhecidos. Se o site expuser os dados em JSON,
+    // usamos direto; caso contrário, o chamador faz fallback para os dados locais.
+    const candidates = [
+      REMOTE_SOURCE + "/data/books.json",
+      REMOTE_SOURCE + "/api/catalog",
+      REMOTE_SOURCE + "/api/books.json",
+    ];
+
+    let lastError = null;
+    for (const url of candidates) {
+      try {
+        const payload = await fetchJSON(url, { cache: "no-store" });
+        if (payload && Array.isArray(payload.books) && Array.isArray(payload.fields)) {
+          return { payload, meta: payload.meta || null, url };
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError || new Error("Fonte remota indisponível.");
+  }
+
+  async function refreshData() {
+    if (!STATIC_MODE) {
+      // Modo servidor local: apenas refaz a busca e recarrega estatísticas.
+      setRefreshLoading(true);
+      try {
+        await loadStats();
+        await runSearch({ history: "none" });
+      } finally {
+        setRefreshLoading(false);
+      }
+      return;
+    }
+
+    setRefreshLoading(true);
+    const hadData = !!(staticBooks && staticBooks.length);
+    const previousSummary = els.resultSummary ? els.resultSummary.textContent : "";
+    const backup = hadData ? { books: staticBooks, byId: staticById, meta: staticMeta, source: dataSource } : null;
+    setStaticStatus("Atualizando dados do acervo…");
+    try {
+      let usedRemote = false;
+      // 1) Tenta puxar dados atualizados do site.
+      try {
+        setStaticStatus("Buscando dados atualizados no drivedepobre.com…");
+        const remote = await fetchRemotePayload();
+        buildStaticIndex(remote.payload, remote.meta, "remote");
+        usedRemote = true;
+      } catch {
+        // 2) Fallback: recarrega os JSONs locais com cache busting (pega a
+        // versão mais recente publicada no próprio site/app).
+        setStaticStatus("Recarregando dados locais atualizados…");
+        staticLoadPromise = null;
+        const meta = await fetchJSON("data/meta.json", { cache: "no-store" });
+        const payload = await fetchJSON("data/books.json", { cache: "no-store" });
+        // monta índice (com progresso)
+        const fields = (payload && payload.fields) || [];
+        const rows = (payload && payload.books) || [];
+        const books = new Array(rows.length);
+        for (let index = 0; index < rows.length; index += 1) {
+          books[index] = bookFromRow(fields, rows[index]);
+          if (index > 0 && index % 2000 === 0) {
+            setStaticStatus(`Preparando a busca… ${fmt(index)} de ${fmt(rows.length)}`);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        staticBooks = books;
+        staticById = new Map(books.map((book) => [book.id, book]));
+        staticMeta = Object.assign({}, meta || {}, {
+          ready: true,
+          total_books: books.length,
+          total_authors: (meta && meta.total_authors) || countDistinct(books, (b) => b.author),
+          total_categories: (meta && meta.total_categories) || countDistinctMany(books, (b) => b.categories || []),
+          with_synopsis: (meta && meta.with_synopsis) || books.filter((b) => b.synopsis).length,
+          lite: payload && payload.lite === true,
+          generated_at: (payload && payload.generated_at) || (meta && meta.generated_at) || "",
+          built_at: (meta && meta.built_at) || (payload && payload.generated_at) || "",
+          source: (meta && meta.source) || (payload && payload.source) || BASE_URL,
+        });
+        dataSource = "local";
+      }
+
+      await loadStats();
+      await runSearch({ history: "none" });
+
+      // Feedback discreto no resumo.
+      if (els.resultSummary && !/atualizado/.test(els.resultSummary.textContent || "")) {
+        const when = formatWhen((staticMeta && (staticMeta.generated_at || staticMeta.built_at)) || "");
+        const src = usedRemote ? "do site" : "localmente";
+        const note = when ? ` (atualizado ${src} ${when})` : ` (atualizado ${src})`;
+        const span = document.createElement("span");
+        span.className = "muted";
+        span.textContent = note;
+        els.resultSummary.appendChild(document.createTextNode(" "));
+        els.resultSummary.appendChild(span);
+      }
+    } catch (error) {
+      // Restaura dados anteriores se a atualização falhou.
+      if (backup) {
+        staticBooks = backup.books;
+        staticById = backup.byId;
+        staticMeta = backup.meta;
+        dataSource = backup.source;
+        await loadStats().catch(() => {});
+        await runSearch({ history: "none" }).catch(() => {});
+        if (els.resultSummary) {
+          const span = document.createElement("span");
+          span.className = "muted";
+          span.textContent = " (não foi possível atualizar agora)";
+          els.resultSummary.appendChild(document.createTextNode(" "));
+          els.resultSummary.appendChild(span);
+        }
+      } else {
+        if (els.resultSummary && previousSummary) els.resultSummary.textContent = previousSummary;
+        renderError(error);
+      }
+    } finally {
+      setRefreshLoading(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // filtros: aberto no desktop, colapsado no mobile
+  // ---------------------------------------------------------------------
+
+  function isDesktopFilters() {
+    return window.matchMedia("(min-width: 921px)").matches;
+  }
+
+  function syncFiltersDefault() {
+    if (!els.filtersPanel) return;
+    const desktop = isDesktopFilters();
+    // No desktop o painel deve ficar sempre aberto (não colapsável).
+    if (desktop) {
+      els.filtersPanel.open = true;
+      return;
+    }
+    // No mobile: só aplica o padrão quando o usuário ainda não interagiu.
+    if (els.filtersPanel.dataset.userToggled === "true") return;
+    els.filtersPanel.open = false;
+  }
+
+  function setupFiltersPanel() {
+    if (!els.filtersPanel) return;
+    // Aplica o padrão antes de escutar toggle para não marcar como interação.
+    syncFiltersDefault();
+    els.filtersPanel.addEventListener("toggle", () => {
+      if (!filtersReady) return;
+      if (isDesktopFilters()) {
+        // Garante que nunca feche no desktop.
+        if (!els.filtersPanel.open) els.filtersPanel.open = true;
+        return;
+      }
+      els.filtersPanel.dataset.userToggled = "true";
+    });
+    // Reaplica ao cruzar o breakpoint.
+    const mq = window.matchMedia("(min-width: 921px)");
+    const onChange = () => {
+      if (mq.matches) {
+        // Sempre aberto no desktop, independente de interação anterior.
+        els.filtersPanel.open = true;
+      } else {
+        // Voltando ao mobile: mantém padrão (colapsado) se não houve interação.
+        if (els.filtersPanel.dataset.userToggled !== "true") {
+          els.filtersPanel.open = false;
+        }
+      }
+    };
+    if (mq.addEventListener) mq.addEventListener("change", onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+
+  let filtersReady = false;
+
+  // ---------------------------------------------------------------------
   // início
   // ---------------------------------------------------------------------
 
   readUrl();
   els.q.value = state.q;
   els.sort.value = state.sort;
+  setupFiltersPanel();
+  // marca pronto após o setup inicial para não tratar o open padrão como clique
+  setTimeout(() => { filtersReady = true; }, 0);
+
+  if (els.refreshBtn) {
+    els.refreshBtn.addEventListener("click", refreshData);
+  }
 
   if (STATIC_MODE) {
     setLoading();

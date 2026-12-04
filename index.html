@@ -21,7 +21,16 @@
           <small>Drive de Pobre</small>
         </span>
       </a>
-      <div class="topbar-stats" id="top-stats" aria-live="polite"></div>
+      <div class="topbar-actions">
+        <div class="topbar-stats" id="top-stats" aria-live="polite"></div>
+        <button type="button" id="refresh-data" class="btn-refresh" title="Atualizar dados do acervo">
+          <svg class="btn-refresh-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+          <span class="btn-refresh-label">Atualizar</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -68,16 +77,16 @@
     </section>
 
     <section class="workspace" aria-label="Resultados da busca">
-      <details class="filters" open>
-        <summary>Filtros</summary>
+      <details class="filters" id="filters-panel">
+        <summary>
+          <span>Filtros</span>
+          <span class="filters-summary-hint" id="filters-summary-hint"></span>
+        </summary>
         <div class="filters-head">
           <h2>Categoria / gênero</h2>
           <button type="button" id="clear-filters" class="link-btn" hidden>Limpar tudo</button>
         </div>
         <div id="facet-categories" class="facet-list" aria-live="polite"></div>
-
-        <h2 class="facet-heading">Autor</h2>
-        <div id="facet-authors" class="facet-list" aria-live="polite"></div>
       </details>
 
       <section class="results-area">
