@@ -493,6 +493,78 @@
   }
 
   // ---------------------------------------------------------------------
+  // sugestões rápidas ("Experimente")
+  // ---------------------------------------------------------------------
+
+  const QUICK_FALLBACK = [
+    "Stephen King",
+    "Terror",
+    "Romance",
+    "Ficção científica",
+    "Autoajuda",
+    "Fantasia",
+    "História",
+    "Psicologia",
+    "Biografia",
+    "Poesia",
+    "Filosofia",
+    "Aventura",
+    "Suspense",
+    "Negócios",
+  ];
+
+  function pickRandom(items, n) {
+    const arr = items.slice();
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr.slice(0, n);
+  }
+
+  function renderQuick() {
+    if (!els.quick) return;
+    const pool = [];
+
+    // Usa dados reais do acervo quando disponíveis para variar as sugestões.
+    if (staticBooks && staticBooks.length) {
+      const cats = facetCounts(staticBooks, (b) => b.categories || []).map((x) => x.name);
+      pool.push(...pickRandom(cats, 10));
+
+      // Alguns autores aleatórios (amostra leve).
+      const authors = [];
+      const step = Math.max(1, Math.floor(staticBooks.length / 200));
+      for (let i = 0; i < staticBooks.length; i += step) {
+        const a = (staticBooks[i].author || "").trim();
+        if (a) authors.push(a);
+      }
+      pool.push(...pickRandom(authors, 8));
+    }
+
+    for (const v of QUICK_FALLBACK) pool.push(v);
+
+    // Deduplica (case-insensitive) preservando variedade.
+    const uniq = [];
+    const seen = new Set();
+    for (const v of pool) {
+      const name = String(v || "").trim();
+      const key = name.toLocaleLowerCase("pt-BR");
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      uniq.push(name);
+    }
+
+    const picks = pickRandom(uniq, 5);
+    els.quick.innerHTML =
+      '<span class="quick-label">Experimente:</span>' +
+      picks
+        .map((v) => ` <button type="button" data-q="${esc(v)}">${esc(v)}</button>`)
+        .join("");
+  }
+
+  // ---------------------------------------------------------------------
   // estatísticas
   // ---------------------------------------------------------------------
 
@@ -1164,6 +1236,7 @@
       }
 
       await loadStats();
+      renderQuick();
       await runSearch({ history: "none" });
 
       // Feedback discreto no resumo.
@@ -1276,6 +1349,7 @@
       try {
         await loadStaticData();
         await loadStats();
+        renderQuick();
         runSearch({ history: "none" });
       } catch (error) {
         renderError(error);
@@ -1283,6 +1357,7 @@
     })();
   } else {
     loadStats();
+    renderQuick();
     runSearch({ history: "none" });
   }
 })();
