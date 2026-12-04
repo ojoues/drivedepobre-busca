@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Busca local por título, autor, gênero, categoria e sinopse no acervo de livros do Drive de Pobre.">
+  <title>Busca · Biblioteca Drive de Pobre</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Pular para o conteúdo</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./" aria-label="Biblioteca Drive de Pobre — início">
+        <span class="brand-mark" aria-hidden="true">DP</span>
+        <span class="brand-text">
+          <strong>Biblioteca</strong>
+          <small>Drive de Pobre</small>
+        </span>
+      </a>
+      <div class="topbar-stats" id="top-stats" aria-live="polite"></div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="hero-inner">
+        <p class="eyebrow">Busca unificada no acervo</p>
+        <h1>Encontre seu próximo livro</h1>
+        <p class="hero-sub">
+          Pesquise por <strong>título</strong>, <strong>autor</strong>,
+          <strong>gênero</strong>, <strong>categoria</strong> ou
+          <strong>sinopse</strong> — tudo em uma única barra.
+        </p>
+
+        <form id="search-form" class="search" role="search" autocomplete="off">
+          <span class="search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.2-3.2"></path>
+            </svg>
+          </span>
+          <input
+            id="q"
+            name="q"
+            type="search"
+            placeholder="Ex.: Stephen King, terror, José Saramago, ficção científica…"
+            aria-label="Buscar por título, autor, gênero, categoria ou sinopse"
+            autofocus
+          >
+          <button type="submit">Buscar</button>
+        </form>
+
+        <div class="quick" id="quick" aria-label="Buscas sugeridas">
+          <span class="quick-label">Experimente:</span>
+          <button type="button" data-q="Stephen King">Stephen King</button>
+          <button type="button" data-q="terror">Terror</button>
+          <button type="button" data-q="romance">Romance</button>
+          <button type="button" data-q="ficção científica">Ficção científica</button>
+          <button type="button" data-q="autoajuda">Autoajuda</button>
+        </div>
+
+        <p class="hero-hint" id="hero-hint"></p>
+      </div>
+    </section>
+
+    <section class="workspace" aria-label="Resultados da busca">
+      <details class="filters" open>
+        <summary>Filtros</summary>
+        <div class="filters-head">
+          <h2>Categoria / gênero</h2>
+          <button type="button" id="clear-filters" class="link-btn" hidden>Limpar tudo</button>
+        </div>
+        <div id="facet-categories" class="facet-list" aria-live="polite"></div>
+
+        <h2 class="facet-heading">Autor</h2>
+        <div id="facet-authors" class="facet-list" aria-live="polite"></div>
+      </details>
+
+      <section class="results-area">
+        <div class="toolbar">
+          <div class="result-summary" id="result-summary">Carregando…</div>
+          <label class="sort">
+            <span>Ordenar por</span>
+            <select id="sort">
+              <option value="relevance">Relevância</option>
+              <option value="title">Título (A–Z)</option>
+              <option value="author">Autor (A–Z)</option>
+              <option value="pages">Mais páginas</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="active-filters" id="active-filters"></div>
+        <div id="results" class="results" aria-live="polite"></div>
+        <div id="empty" class="empty" hidden></div>
+        <nav id="pagination" class="pagination" aria-label="Paginação"></nav>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      Índice local feito a partir dos metadados públicos do
+      <a href="https://drivedepobre.com/livros" target="_blank" rel="noopener">Drive de Pobre</a>.
+      Nenhum arquivo é hospedado aqui — o botão “Abrir no site” leva à página original.
+    </p>
+    <p class="muted" id="footer-hint"></p>
+  </footer>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" tabindex="-1">
+      <button type="button" class="modal-close" data-close aria-label="Fechar">×</button>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <script>window.BIBLIOTECA_STATIC = true;</script>
+  <script src="app.js" defer></script>
+</body>
+</html>
