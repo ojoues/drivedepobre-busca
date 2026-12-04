@@ -5,13 +5,11 @@ Permite buscar por **título**, **autor**, **gênero/categoria** e **sinopse** e
 
 > Este projeto **não hospeda arquivos** de livros. Ele apenas indexa metadados públicos e direciona o usuário para a página original no site do Drive de Pobre.
 
-## Demo (GitHub Pages)
+## Site (GitHub Pages)
 
-Após ativar o GitHub Pages neste repositório, o site ficará disponível em:
+O projeto está publicado pelo GitHub Pages em:
 
 **https://ojoues.github.io/drivedepobre-busca/**
-
-> Se você ainda não ativou o GitHub Pages, veja a seção [Publicar no GitHub Pages](#publicar-no-github-pages).
 
 ## Funcionalidades
 
