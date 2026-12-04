@@ -530,22 +530,35 @@
 
     // Usa dados reais do acervo quando disponíveis para variar as sugestões.
     if (staticBooks && staticBooks.length) {
-      const cats = facetCounts(staticBooks, (b) => b.categories || []).map((x) => x.name);
-      pool.push(...pickRandom(cats, 10));
-
-      // Alguns autores aleatórios (amostra leve).
-      const authors = [];
-      const step = Math.max(1, Math.floor(staticBooks.length / 200));
-      for (let i = 0; i < staticBooks.length; i += step) {
-        const a = (staticBooks[i].author || "").trim();
-        if (a) authors.push(a);
+      // Todas as categorias (não só as top 30) para variar mais.
+      const catSet = new Set();
+      for (const b of staticBooks) {
+        for (const c of b.categories || []) {
+          const name = String(c || "").trim();
+          if (name) catSet.add(name);
+        }
       }
-      pool.push(...pickRandom(authors, 8));
+      pool.push(...pickRandom(Array.from(catSet), 14));
+
+      // Autores aleatórios por amostragem de índices aleatórios (muda a cada load).
+      const authorSeen = new Set();
+      const authors = [];
+      const attempts = Math.min(400, staticBooks.length);
+      for (let i = 0; i < attempts && authors.length < 20; i += 1) {
+        const idx = Math.floor(Math.random() * staticBooks.length);
+        const a = String((staticBooks[idx] && staticBooks[idx].author) || "").trim();
+        const key = a.toLocaleLowerCase("pt-BR");
+        if (!a || authorSeen.has(key)) continue;
+        authorSeen.add(key);
+        authors.push(a);
+      }
+      pool.push(...authors);
     }
 
+    // Fallbacks entram, mas com menor peso (embaralhamos o conjunto todo depois).
     for (const v of QUICK_FALLBACK) pool.push(v);
 
-    // Deduplica (case-insensitive) preservando variedade.
+    // Deduplica (case-insensitive).
     const uniq = [];
     const seen = new Set();
     for (const v of pool) {
@@ -556,7 +569,29 @@
       uniq.push(name);
     }
 
-    const picks = pickRandom(uniq, 5);
+    // Evita repetir exatamente o mesmo conjunto da última vez (nesta sessão).
+    let last = [];
+    try {
+      last = JSON.parse(sessionStorage.getItem("quick_last") || "[]") || [];
+    } catch {
+      last = [];
+    }
+    const lastSet = new Set((last || []).map((x) => String(x).toLocaleLowerCase("pt-BR")));
+
+    let picks = pickRandom(uniq, 5);
+    // Se ficou muito igual ao anterior, tenta mais algumas vezes.
+    for (let tries = 0; tries < 6; tries += 1) {
+      const overlap = picks.filter((p) => lastSet.has(p.toLocaleLowerCase("pt-BR"))).length;
+      if (overlap <= 2 || uniq.length <= 5) break;
+      picks = pickRandom(uniq, 5);
+    }
+
+    try {
+      sessionStorage.setItem("quick_last", JSON.stringify(picks));
+    } catch {
+      // ignora (storage indisponível)
+    }
+
     els.quick.innerHTML =
       '<span class="quick-label">Experimente:</span>' +
       picks
